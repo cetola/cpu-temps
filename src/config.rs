@@ -11,6 +11,7 @@ const DEFAULTS: [(&str, &str); 2] = [
 
 pub struct Config {
     pub platform: String,
+    pub theme: String,
     cpus: HashMap<u32, String>,
     pub gpu: Option<String>,
     default: Option<String>,
@@ -47,6 +48,20 @@ fn create_missing(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// Rewrites only the theme line, keeping comments and other settings.
+pub fn save_theme(dir: &Path, theme: &str) -> std::io::Result<()> {
+    let path = dir.join("config.ini");
+    let mut lines: Vec<String> = fs::read_to_string(&path)?
+        .lines()
+        .filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != "theme"))
+        .map(String::from)
+        .collect();
+    lines.push(format!("theme = {theme}"));
+    let new = dir.join("config.ini.new");
+    fs::write(&new, lines.join("\n") + "\n")?;
+    fs::rename(new, path)
+}
+
 // "cpu4" or "cpu4-7"
 fn cpu_range(key: &str) -> Option<std::ops::RangeInclusive<u32>> {
     let numbers = key.strip_prefix("cpu")?;
@@ -59,9 +74,12 @@ pub fn load(dir: &Path) -> Result<Config, String> {
 
     let main = dir.join("config.ini");
     let mut platform = None;
+    let mut theme = "classic".to_string();
     for (key, value) in pairs(&main)? {
         match key.as_str() {
             "platform" => platform = Some(value),
+            "theme" if crate::theme::exists(&value) => theme = value,
+            "theme" => return Err(format!("{}: unknown theme {value:?}", main.display())),
             _ => return Err(format!("{}: unknown key {key:?}", main.display())),
         }
     }
@@ -70,6 +88,7 @@ pub fn load(dir: &Path) -> Result<Config, String> {
     let path = dir.join(format!("config-{platform}.ini"));
     let mut config = Config {
         platform,
+        theme,
         cpus: HashMap::new(),
         gpu: None,
         default: None,

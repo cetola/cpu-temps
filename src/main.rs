@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod config;
 mod sys;
+mod theme;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -10,10 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cursive::event::{Event, Key};
-use cursive::theme::{BaseColor, Color};
 use cursive::utils::markup::StyledString;
 use cursive::view::Nameable;
-use cursive::views::{Dialog, TextView};
+use cursive::views::{Dialog, SelectView, TextView};
 use cursive::Cursive;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -51,6 +51,7 @@ struct Monitor {
     start: Instant,
     last: Instant,
     error: Option<String>,
+    theme: String,
 }
 
 impl Monitor {
@@ -64,6 +65,7 @@ impl Monitor {
             start: now,
             last: now,
             error: None,
+            theme: "classic".to_string(),
         })
     }
 
@@ -84,7 +86,7 @@ impl Monitor {
     }
 
     fn render(&self) -> StyledString {
-        let red = Color::Dark(BaseColor::Red);
+        let alert = theme::alert(&self.theme);
         let mut out = StyledString::plain(format!(
             "{:<4} {:>6} {:>5} {:>5} {:>5}  {:<10} {:>8}  {:<w$} {:>4}\n",
             "CPU", "TEMP", "NOW", "CAP", "MAX", "STATE", "THROTTLD", "SHARE", "", w = BAR + 2
@@ -114,7 +116,7 @@ impl Monitor {
                 share * 100.0
             );
             if s.step > 0 {
-                out.append_styled(line, red);
+                out.append_styled(line, alert);
             } else {
                 out.append_plain(line);
             }
@@ -214,6 +216,37 @@ fn finish(monitor: &Mutex<Monitor>, started: &str, log: &PathBuf) -> Result<(), 
     m.error.clone().map_or(Ok(()), Err)
 }
 
+fn settings(siv: &mut Cursive, monitor: Arc<Mutex<Monitor>>, config_dir: PathBuf) {
+    let mut menu = SelectView::<&str>::new();
+    for (name, label) in theme::THEMES {
+        menu.add_item(label, name);
+    }
+    let current = monitor.lock().unwrap().theme.clone();
+    let row = theme::THEMES.iter().position(|(n, _)| *n == current);
+    // The returned callback is for on_select, which is not used.
+    let _ = menu.set_selection(row.unwrap_or(0));
+    menu.set_on_submit(move |siv, name: &str| {
+        siv.set_theme(theme::theme(name));
+        let view = {
+            let mut m = monitor.lock().unwrap();
+            m.theme = name.to_string();
+            m.render()
+        };
+        siv.call_on_name("table", |v: &mut TextView| v.set_content(view));
+        siv.pop_layer();
+        if let Err(e) = config::save_theme(&config_dir, name) {
+            siv.add_layer(Dialog::info(format!("Could not save the theme: {e}")));
+        }
+    });
+    siv.add_layer(
+        Dialog::around(menu)
+            .title("Color scheme")
+            .button("Cancel", |siv| {
+                siv.pop_layer();
+            }),
+    );
+}
+
 fn run() -> Result<(), String> {
     let root = std::env::var_os("SYS").map_or(PathBuf::from("/sys"), PathBuf::from);
     let log = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join("cputemps.log");
@@ -228,13 +261,29 @@ fn run() -> Result<(), String> {
     let started = timestamp();
     let mut signals = Signals::new([SIGHUP, SIGINT, SIGTERM]).map_err(|e| e.to_string())?;
 
+    monitor.lock().unwrap().theme = config.theme.clone();
+
     let mut siv = cursive::crossterm();
+    siv.set_theme(theme::theme(&config.theme));
     let text = TextView::new(monitor.lock().unwrap().render())
         .no_wrap()
         .with_name("table");
-    siv.add_layer(Dialog::around(text).title(format!("CPU temps ({})", config.platform)).button("Quit", Cursive::quit));
+    let (shared, dir) = (monitor.clone(), config_dir.clone());
+    siv.add_layer(
+        Dialog::around(text)
+            .title(format!("CPU temps ({})", config.platform))
+            .button("Settings", move |siv| settings(siv, shared.clone(), dir.clone()))
+            .button("Quit", Cursive::quit),
+    );
     siv.add_global_callback('q', Cursive::quit);
-    siv.add_global_callback(Key::Esc, Cursive::quit);
+    // Esc closes an open menu first.
+    siv.add_global_callback(Key::Esc, |siv| {
+        if siv.screen().len() > 1 {
+            siv.pop_layer();
+        } else {
+            siv.quit();
+        }
+    });
     siv.add_global_callback(Event::CtrlChar('c'), Cursive::quit);
 
     let shared = monitor.clone();

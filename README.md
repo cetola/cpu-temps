@@ -8,7 +8,9 @@ window, and logs how much throttling happened. Written for the RK3588.
     cargo install --path .
     cputemps
 
-Quit with `q`, Esc or Ctrl-C.
+Quit with `q`, Esc or Ctrl-C. The Settings button picks a color scheme: classic,
+dark, solarized dark or light, 1337 haxor (green phosphor) or amber. All but classic need a
+terminal with 24-bit color.
 
 ## Log
 
@@ -24,7 +26,7 @@ Sampling is twice a second. A hard reset or `kill -9` loses the current run.
 
 The first run creates `~/.config/cputemps/` with:
 
-- `config.ini`: `platform = <name>`
+- `config.ini`: `platform = <name>` and `theme = <name>`
 - `config-rk3588.ini`: the thermal zone to read for each core and the GPU
 
 To add a board, write `config-<name>.ini` and set `platform = <name>`. Zone names
