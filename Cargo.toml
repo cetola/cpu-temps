@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "cputemps"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+cursive = { version = "0.20", default-features = false, features = ["crossterm-backend"] }
+signal-hook = "0.3"
